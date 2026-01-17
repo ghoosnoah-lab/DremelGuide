@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dremel Smart Guide</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f4f9;
+            color: #333;
+            text-align: center;
+            margin: 0;
+            padding: 20px;
+        }
+        h1 { color: #cc0000; margin-bottom: 5px; } /* Dremel Red */
+        p { color: #666; margin-bottom: 25px; }
+        
+        #webcam-container {
+            margin: 0 auto 20px auto;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            width: 300px;
+            height: 300px;
+            background: #e0e0e0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #888;
+        }
+        
+        button {
+            background-color: #cc0000;
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            font-size: 16px;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: background 0.3s;
+            margin-bottom: 20px;
+        }
+        button:hover { background-color: #a30000; }
+
+        /* The Info Card */
+        #info-card {
+            display: none; /* Hidden by default */
+            background: white;
+            width: 90%;
+            max-width: 400px;
+            margin: 0 auto;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            text-align: left;
+            border-left: 8px solid #cc0000;
+        }
+
+        .label-title { 
+            font-size: 22px; 
+            font-weight: 800; 
+            margin-bottom: 15px; 
+            color: #2c3e50; 
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+        }
+        
+        .info-row { margin-bottom: 12px; font-size: 15px; line-height: 1.4; }
+        .info-label { font-weight: bold; color: #555; display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;}
+        
+        .rpm-badge { 
+            display: inline-block;
+            background: #fff0f0; 
+            padding: 4px 8px; 
+            border-radius: 4px; 
+            font-weight: bold; 
+            color: #cc0000;
+            border: 1px solid #ffcccc;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Dremel Smart Guide</h1>
+    <p>Identify your rotary tool bit instantly.</p>
+
+    <div id="webcam-container">Camera Offline</div>
+    
+    <button type="button" onclick="init()">Start Scanner</button>
+
+    <div id="info-card">
+        <div id="tool-name" class="label-title">...</div>
+        
+        <div class="info-row">
+            <span class="info-label">Function</span>
+            <span id="tool-function">...</span>
+        </div>
+        
+        <div class="info-row">
+            <span class="info-label">Suitable Materials</span>
+            <span id="tool-material">...</span>
+        </div>
+        
+        <div class="info-row">
+            <span class="info-label">Optimal Speed (RPM)</span>
+            <span class="rpm-badge" id="tool-rpm">...</span>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/teachablemachine-image@latest/dist/teachablemachine-image.min.js"></script>
+    
+    <script type="text/javascript">
+        // ----------------------------------------------------------------
+        // YOUR MODEL LINK
+        const URL = "https://teachablemachine.withgoogle.com/models/VQrr5Hp0O/";
+        // ----------------------------------------------------------------
+
+        // ENGLISH DATABASE 
+        // Note: Keys on the left must match your Teachable Machine class names exactly!
+        const toolsDatabase = {
+            "Sanding": {
+                name: "Sanding Band",
+                func: "Shaping, Smoothing & Removal",
+                mat: "Wood, Fiberglass, Rubber",
+                rpm: "10,000 - 20,000 RPM (Medium)"
+            },
+            "Cutting": {
+                name: "Cut-off Wheel",
+                func: "Cutting, Trimming & Slicing",
+                mat: "Metal, Hard Plastic, Tubing",
+                rpm: "30,000+ RPM (High Speed)"
+            },
+            "Grinding metal": { 
+                name: "Aluminum Oxide Stone (Orange)",
+                func: "Sharpening & Deburring",
+                mat: "Ferrous Metals (Steel, Iron)",
+                rpm: "20,000 - 25,000 RPM"
+            },
+            "Grinding stone": {
+                name: "Silicon Carbide Stone (Green)",
+                func: "Grinding & Etching",
+                mat: "Stone, Glass, Ceramic, Non-ferrous",
+                rpm: "20,000 - 25,000 RPM"
+            },
+            "Polishing": {
+                name: "Polishing Felt",
+                func: "Polishing & Cleaning (use compound)",
+                mat: "Silver, Gold, Brass, Hard Plastic",
+                rpm: "12,000 - 15,000 RPM (Low Speed!)"
+            },
+            "Engraving": {
+                name: "Engraving Cutter",
+                func: "Detailing, Carving & Engraving",
+                mat: "Wood, Soft Metal, Glass, Leather",
+                rpm: "Max Speed"
+            }
+        };
+
+        let model, webcam, labelContainer, maxPredictions;
+
+        async function init() {
+            const modelURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+
+            model = await tmImage.load(modelURL, metadataURL);
+            maxPredictions = model.getTotalClasses();
+
+            // CAMERA SETTINGS
+            // flip = true (Selfie mode / Webcam)
+            // flip = false (Back camera on phone)
+            const flip = true; 
+
+            webcam = new tmImage.Webcam(300, 300, flip); 
+            await webcam.setup(); 
+            await webcam.play();
+            window.requestAnimationFrame(loop);
+
+            document.getElementById("webcam-container").innerHTML = "";
+            document.getElementById("webcam-container").appendChild(webcam.canvas);
+        }
+
+        async function loop() {
+            webcam.update(); 
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+
+        async function predict() {
+            const prediction = await model.predict(webcam.canvas);
+            
+            let highestProbability = 0;
+            let bestClass = "";
+
+            // Find the best match
+            for (let i = 0; i < maxPredictions; i++) {
+                if (prediction[i].probability > highestProbability) {
+                    highestProbability = prediction[i].probability;
+                    bestClass = prediction[i].className;
+                }
+            }
+
+            const card = document.getElementById("info-card");
+            
+            // Show card if > 85% confident AND not empty/background
+            if (highestProbability > 0.85 && bestClass !== "empty" && bestClass !== "background") {
+                
+                const toolInfo = toolsDatabase[bestClass];
+                
+                if (toolInfo) {
+                    card.style.display = "block";
+                    document.getElementById("tool-name").innerText = toolInfo.name;
+                    document.getElementById("tool-function").innerText = toolInfo.func;
+                    document.getElementById("tool-material").innerText = toolInfo.mat;
+                    document.getElementById("tool-rpm").innerText = toolInfo.rpm;
+                }
+            } else {
+                card.style.display = "none";
+            }
+        }
+    </script>
+</body>
+</html>
